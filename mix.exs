@@ -84,7 +84,17 @@ defmodule Logos.MixProject do
       # to exist wherever Logos code actually runs, including inside a
       # `mix release` build of an embedding application. Zero
       # dependencies of its own.
-      {:decimal, "~> 2.0"}
+      # `~> 3.0` rather than `~> 2.0`: every 2.x release carries
+      # EEF-CVE-2026-32686, an unbounded exponent that lets a crafted
+      # literal exhaust memory. Since decimal *values* exist wherever
+      # Logos code runs, a Logos program parsing untrusted input
+      # inherited it.
+      #
+      # 3.0 is a major bump, and what changed is the defaults this
+      # advisory is about -- `:max_digits` and `:max_exponent` now have
+      # limits. The API Logos uses (`new/1`, `add/2`, `sub/2`, `mult/2`,
+      # `div/2`, `compare/2`) is unchanged.
+      {:decimal, "~> 3.0"}
     ]
   end
 
