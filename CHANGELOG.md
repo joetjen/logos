@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **`decimal` moved to `~> 3.0`.** Every 2.x release carries
+  EEF-CVE-2026-32686 — an unbounded exponent that lets a crafted
+  literal exhaust memory. Decimal *values* exist wherever Logos code
+  runs, so a Logos program parsing untrusted input inherited it.
+
+  3.0 is a major bump, and what it changed is the defaults the advisory
+  is about: `:max_digits` and `:max_exponent` now have limits. The API
+  Logos uses — `new/1`, `add/2`, `sub/2`, `mult/2`, `div/2`,
+  `compare/2` — is unchanged, and the full suite passes against 3.1.1.
+
 ### Added
 
 - **GitHub repository and Pages site properly referenced project-wide**:
