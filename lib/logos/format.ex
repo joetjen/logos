@@ -66,7 +66,9 @@ defmodule Logos.Format do
       blank source lines between two forms collapses to exactly one blank
       output line. This is an accepted simplification, not a bug --
       comments themselves are never dropped, only the *number* of blank
-      lines around them is normalized.
+      lines around them is normalized. Where a blank line *is* is
+      preserved: one above a standalone comment stays above it, which
+      is what keeps the comment documenting the form below it.
     * This is **not** a `cljfmt`-parity formatter: there is no per-form
       special-casing of `defn`/`let`/`cond`/etc. bodies beyond the single
       uniform `2 * depth` indent rule described above ("not aligned to
@@ -159,8 +161,9 @@ defmodule Logos.Format do
   # follows it too.
   defp process_token(analysis, tok, lines, cur, depth, suppress) do
     {lines, cur} = emit_trailing_comment(analysis, lines, cur, depth)
+    {lines, cur} = emit_blank_before(analysis, lines, cur)
     {lines, cur} = emit_standalone_comments(analysis, lines, cur, depth)
-    lines = maybe_blank_line(analysis, lines, cur)
+    lines = maybe_blank_line(blank_after?(analysis), lines, cur)
 
     is_close = MapSet.member?(@close, tok.name)
     is_open = MapSet.member?(@open, tok.name)
@@ -194,8 +197,20 @@ defmodule Logos.Format do
 
   # Source had a newline between these two siblings -- respect that
   # choice rather than reflowing, and reindent it to the current depth.
-  defp place_token(tok, false, _suppress, %{newline?: true}, lines, cur, depth) do
-    {indent(depth) <> tok.text, push(lines, cur), depth}
+  #
+  # **And a blank line between them, if there was one.** It can only
+  # be placed here: a blank goes between two output *lines*, and the
+  # previous one is still being built until this clause flushes it.
+  # Emitting it before that -- which is all there was -- meant the
+  # blank between two top-level forms was dropped every time, and a
+  # formatted file came out as one dense block. Trivia holding
+  # comments has already flushed and taken its own blanks with it, so
+  # this is the no-comment case and cannot double up.
+  defp place_token(tok, false, _suppress, %{newline?: true} = analysis, lines, cur, depth) do
+    lines = push(lines, cur)
+    lines = maybe_blank_line(analysis.comments == [] and analysis.blank?, lines, "")
+
+    {indent(depth) <> tok.text, lines, depth}
   end
 
   # No newline in source: keep siblings on one line, one space apart
@@ -241,11 +256,39 @@ defmodule Logos.Format do
     {lines, ""}
   end
 
+  # **A blank line goes where it was**, which for a standalone comment
+  # is nearly always *above* it: the comment documents the form below,
+  # and the blank separates it from the form above. Emitting every
+  # blank after the comments instead moved each one up against the
+  # previous form and left a gap before the thing it describes -- the
+  # comments were all preserved and every one of them ended up
+  # documenting the wrong form.
+  #
+  # Flushing `cur` is what makes room for it, and only the path with
+  # standalone comments does that: with no comment in the trivia there
+  # is nothing to be above or below, and the line stays as it was.
+  defp emit_blank_before(%{comments: []}, lines, cur), do: {lines, cur}
+
+  defp emit_blank_before(%{blank_before?: false}, lines, cur), do: {lines, cur}
+
+  defp emit_blank_before(%{blank_before?: true}, lines, cur) do
+    lines = push(lines, cur)
+
+    {maybe_blank_line(true, lines, ""), ""}
+  end
+
+  # After the comments, a blank belongs there only if the source had
+  # one there. With no comments at all there is nothing to be after,
+  # and the blank is placed by `place_token/7` instead -- see there
+  # for why it cannot be placed here.
+  defp blank_after?(%{comments: []}), do: false
+  defp blank_after?(analysis), do: analysis.blank_after?
+
   # Only insert a blank output line if the previous line isn't already
   # blank -- this is what collapses any run of 2+ blank source lines
   # down to exactly one blank line in the output.
-  defp maybe_blank_line(%{blank?: true}, [prev | _] = lines, "") when prev != "", do: ["" | lines]
-  defp maybe_blank_line(_analysis, lines, _cur), do: lines
+  defp maybe_blank_line(true, [prev | _] = lines, "") when prev != "", do: ["" | lines]
+  defp maybe_blank_line(_blank?, lines, _cur), do: lines
 
   defp push(lines, ""), do: lines
   defp push(lines, cur), do: [cur | lines]
@@ -259,9 +302,19 @@ defmodule Logos.Format do
           trailing: String.t() | nil,
           comments: [String.t()],
           newline?: boolean(),
-          blank?: boolean()
+          blank?: boolean(),
+          blank_before?: boolean(),
+          blank_after?: boolean()
         }
-  def analyze_trivia(nil), do: %{trailing: nil, comments: [], newline?: false, blank?: false}
+  def analyze_trivia(nil),
+    do: %{
+      trailing: nil,
+      comments: [],
+      newline?: false,
+      blank?: false,
+      blank_before?: false,
+      blank_after?: false
+    }
 
   def analyze_trivia(text) do
     lines = String.split(text, "\n")
@@ -275,11 +328,56 @@ defmodule Logos.Format do
       |> Enum.map(&String.trim/1)
       |> Enum.filter(&String.starts_with?(&1, ";"))
 
+    blank? = Regex.match?(~r/\n[ \t]*\n/, text)
+
     %{
       trailing: trailing,
       comments: comments,
       newline?: String.contains?(text, "\n"),
-      blank?: Regex.match?(~r/\n[ \t]*\n/, text)
+      blank?: blank?,
+      blank_before?: blank_above?(lines, comments),
+      blank_after?: blank_below?(lines, comments)
     }
   end
+
+  # **Where the blank line was, not merely that there was one.**
+  #
+  # A standalone comment nearly always documents the form *below* it,
+  # and the blank line above it is what separates it from the form
+  # above. Emitting the blank after the comments instead moved every
+  # such comment up against the previous form and left a gap between
+  # it and the thing it describes -- the comments were all preserved,
+  # and every one of them ended up documenting the wrong form.
+  #
+  # With no comments in the trivia at all there is only one place a
+  # blank line can go, and it goes before.
+  defp blank_above?(_lines, []), do: false
+
+  defp blank_above?(lines, _comments) do
+    lines |> interior() |> Enum.take_while(&(not comment?(&1))) |> Enum.any?(&blank?/1)
+  end
+
+  # And a blank line after the last comment separates it from what
+  # follows, which is what somebody writing a section heading means.
+  defp blank_below?(_lines, []), do: false
+
+  defp blank_below?(lines, _comments) do
+    lines
+    |> interior()
+    |> Enum.reverse()
+    |> Enum.take_while(&(not comment?(&1)))
+    |> Enum.any?(&blank?/1)
+  end
+
+  # **The trivia's own lines, and not the two ends of it.** Splitting
+  # `"\n; c\n"` on newlines gives four pieces for two lines: the
+  # first is whatever was left of the *previous* token's line and the
+  # last is the start of the *next* one, and neither is a line of
+  # trivia. Counting them as blank ones is how every comment gained a
+  # blank line under it that nobody wrote.
+  defp interior(lines), do: lines |> Enum.drop(1) |> Enum.drop(-1)
+
+  defp blank?(line), do: String.trim(line) == ""
+
+  defp comment?(line), do: line |> String.trim() |> String.starts_with?(";")
 end

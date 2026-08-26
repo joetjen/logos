@@ -19,6 +19,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Logos uses — `new/1`, `add/2`, `sub/2`, `mult/2`, `div/2`,
   `compare/2` — is unchanged, and the full suite passes against 3.1.1.
 
+### Fixed
+
+- **`Logos.Format` keeps blank lines, and keeps them where they were.**
+  Two defects, one cause: a blank line was emitted only after a run of
+  standalone comments, and could only be emitted at all once a line
+  had been flushed.
+
+  So a blank line **between two forms was dropped entirely** — a
+  formatted file came out as one dense block — and a blank line
+  **above a comment moved below it**, which took every documenting
+  comment up against the form above it and left a gap before the thing
+  it describes. The comments were all preserved, and every one of them
+  ended up documenting the wrong form.
+
+      (a)                    (a)
+                             ; about b
+      ; about b        →
+      (b)                    (b)
+
+  A blank between forms is now placed where the line is flushed, and
+  the trivia analysis says whether a blank was *above* the comments or
+  *below* them rather than only that one existed. Counting the split's
+  two end pieces as blank lines is what made every comment gain a gap
+  under it; only the interior lines are trivia's own.
+
+  A run of 2+ blank lines still collapses to one, which is documented
+  and deliberate.
+
 ### Added
 
 - **GitHub repository and Pages site properly referenced project-wide**:
