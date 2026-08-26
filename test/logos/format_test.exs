@@ -63,6 +63,50 @@ defmodule Logos.FormatTest do
     end
   end
 
+  # **Where a blank line was, not merely that there was one.** A
+  # standalone comment nearly always documents the form *below* it,
+  # and the blank line above it is what separates it from the form
+  # above.
+  describe "blank lines keep their place" do
+    test "a blank line between two forms survives" do
+      assert {:ok, "(a)\n\n(b)\n"} = Format.format("(a)\n\n(b)\n")
+    end
+
+    test "and a run of them collapses to one" do
+      assert {:ok, "(a)\n\n(b)\n"} = Format.format("(a)\n\n\n\n(b)\n")
+    end
+
+    test "no blank line stays no blank line" do
+      assert {:ok, "(a)\n(b)\n"} = Format.format("(a)\n(b)\n")
+    end
+
+    # The one that made every documenting comment describe the wrong
+    # form: the blank was emitted after the comments whatever the
+    # source said, so the comment moved up against the form above and
+    # a gap opened before the thing it describes.
+    test "a blank above a comment stays above it" do
+      assert {:ok, "(a)\n\n; about b\n(b)\n"} = Format.format("(a)\n\n; about b\n(b)\n")
+    end
+
+    test "and a blank below one stays below it" do
+      assert {:ok, "(a)\n; heading\n\n(b)\n"} = Format.format("(a)\n; heading\n\n(b)\n")
+    end
+
+    test "a comment with no blank around it gains none" do
+      assert {:ok, "(a)\n; tight\n(b)\n"} = Format.format("(a)\n; tight\n(b)\n")
+    end
+
+    test "and a trailing comment does not confuse either" do
+      src = "(a) ; trailing\n\n; about b\n(b)\n"
+
+      assert {:ok, ^src} = Format.format(src)
+    end
+
+    test "inside a form as well as between them" do
+      assert {:ok, "(f 1\n\n  2)\n"} = Format.format("(f 1\n\n2)\n")
+    end
+  end
+
   describe "reader-macro prefixes attach with no space" do
     test "quote" do
       assert Format.format("' foo") == {:ok, "'foo\n"}
